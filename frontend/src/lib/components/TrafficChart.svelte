@@ -4,52 +4,95 @@
   import { statsApi } from '../api.js';
   import { device } from '../stores/device.js';
   import Chart from 'chart.js/auto';
-  
+
   let canvas;
   let chart = null;
   let selectedRange = 'minute';
   let loading = false;
+  let isEmpty = true;
+  let safetyTimer;
   
   const ranges = ['minute', 'hour', 'day', 'month', 'year'];
-  
+  let dataBuckets = {}; 
+
   async function loadChartData() {
     if (!$device.deviceId) return;
     
-    loading = true;
+    // Set loading ONLY if we are empty (prevents spinner flickering on live updates)
+    if (isEmpty) loading = true;
+    
+    // Safety Switch: Kill spinner after 5 seconds no matter what
+    clearTimeout(safetyTimer);
+    safetyTimer = setTimeout(() => {
+        loading = false;
+    }, 5000);
+
     try {
       const response = await statsApi.chart($device.deviceId, selectedRange);
-      updateChart(response.data);
+      
+      if (response.data && response.data.length > 0) {
+          processHistoricalData(response.data);
+          isEmpty = false;
+      } else {
+          // Keep buckets for live data even if history is empty
+          if (chart) {
+              // Only clear if we really have nothing
+              if (Object.keys(dataBuckets).length === 0) {
+                  chart.data.labels = [];
+                  chart.data.datasets[0].data = [];
+                  chart.data.datasets[1].data = [];
+                  chart.update();
+              }
+          }
+      }
+      updateChart();
     } catch (err) {
       console.error('Failed to load chart data:', err);
     } finally {
       loading = false;
     }
   }
+
+  function processHistoricalData(data) {
+      // Don't wipe dataBuckets entirely if we want to keep live data
+      // But for a fresh load (range change), we usually clear.
+      dataBuckets = {}; 
+      data.forEach(point => {
+          if (!dataBuckets[point.label]) {
+              dataBuckets[point.label] = { males: 0, females: 0 };
+          }
+          dataBuckets[point.label].males = point.males;
+          dataBuckets[point.label].females = point.females;
+      });
+  }
   
-  function updateChart(data) {
+  function updateChart() {
     if (!chart) return;
     
-    const labels = data.map(d => d.label);
-    const males = data.map(d => d.males);
-    const females = data.map(d => d.females);
+    loading = false; // Force spinner off when updating
+
+    // Sort labels to ensure time flows left-to-right
+    const labels = Object.keys(dataBuckets).sort();
+    const males = labels.map(l => dataBuckets[l].males);
+    const females = labels.map(l => dataBuckets[l].females);
     
+    const totalCount = males.reduce((a, b) => a + b, 0) + females.reduce((a, b) => a + b, 0);
+    if (totalCount > 0) isEmpty = false;
+
     chart.data.labels = labels;
     chart.data.datasets[0].data = males;
     chart.data.datasets[1].data = females;
-    chart.update('none');
+    chart.update('none'); 
   }
   
   function initChart() {
     if (!canvas) return;
-    
     const ctx = canvas.getContext('2d');
     
-    // Create gradient for male line
     const maleGradient = ctx.createLinearGradient(0, 0, 0, 250);
     maleGradient.addColorStop(0, 'rgba(99, 102, 241, 0.3)');
     maleGradient.addColorStop(1, 'rgba(99, 102, 241, 0.0)');
     
-    // Create gradient for female line
     const femaleGradient = ctx.createLinearGradient(0, 0, 0, 250);
     femaleGradient.addColorStop(0, 'rgba(236, 72, 153, 0.3)');
     femaleGradient.addColorStop(1, 'rgba(236, 72, 153, 0.0)');
@@ -66,9 +109,7 @@
             backgroundColor: maleGradient,
             fill: true,
             tension: 0.4,
-            pointRadius: 0,
-            pointHoverRadius: 6,
-            pointHoverBackgroundColor: '#6366f1',
+            pointRadius: 3,
             borderWidth: 2
           },
           {
@@ -78,9 +119,7 @@
             backgroundColor: femaleGradient,
             fill: true,
             tension: 0.4,
-            pointRadius: 0,
-            pointHoverRadius: 6,
-            pointHoverBackgroundColor: '#ec4899',
+            pointRadius: 3,
             borderWidth: 2
           }
         ]
@@ -88,51 +127,18 @@
       options: {
         responsive: true,
         maintainAspectRatio: false,
-        interaction: {
-          mode: 'index',
-          intersect: false
-        },
         plugins: {
-          legend: {
-            display: false
-          },
-          tooltip: {
-            backgroundColor: 'rgba(13, 17, 23, 0.9)',
-            titleColor: '#f0f6fc',
-            bodyColor: '#8b949e',
-            borderColor: 'rgba(99, 102, 241, 0.3)',
-            borderWidth: 1,
-            padding: 12,
-            displayColors: true
-          }
+          legend: { display: false }
         },
         scales: {
           x: {
-            grid: {
-              color: 'rgba(99, 102, 241, 0.1)',
-              drawBorder: false
-            },
-            ticks: {
-              color: '#6b7280',
-              font: {
-                size: 11
-              },
-              maxTicksLimit: 8
-            }
+            grid: { color: 'rgba(99, 102, 241, 0.1)', drawBorder: false },
+            ticks: { color: '#6b7280', maxTicksLimit: 8 }
           },
           y: {
             beginAtZero: true,
-            grid: {
-              color: 'rgba(99, 102, 241, 0.1)',
-              drawBorder: false
-            },
-            ticks: {
-              color: '#6b7280',
-              font: {
-                size: 11
-              },
-              stepSize: 3
-            }
+            grid: { color: 'rgba(99, 102, 241, 0.1)', drawBorder: false },
+            ticks: { color: '#6b7280', stepSize: 1, precision: 0 }
           }
         }
       }
@@ -146,41 +152,38 @@
   
   onMount(() => {
     initChart();
-    loadChartData();
+    // Removed loadChartData() from here to prevent race condition.
+    // The reactive statement below ($: ...) will trigger it automatically.
   });
   
   onDestroy(() => {
-    if (chart) {
-      chart.destroy();
-    }
+    clearTimeout(safetyTimer);
+    if (chart) chart.destroy();
   });
   
-  // Reload when device changes
+  // This reacts to device changes OR chart initialization
   $: if ($device.deviceId && chart) {
     loadChartData();
   }
   
-  // Export for external updates
-  export function addDataPoint(males, females) {
+  export function addDataPoint(gender) {
     if (!chart) return;
     
+    // Kill spinner immediately on live data
+    loading = false;
+    isEmpty = false;
+
     const now = new Date();
-    const label = selectedRange === 'minute' 
-      ? now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
+    let label = selectedRange === 'minute' 
+      ? now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })
       : now.toLocaleDateString();
     
-    chart.data.labels.push(label);
-    chart.data.datasets[0].data.push(males);
-    chart.data.datasets[1].data.push(females);
+    if (!dataBuckets[label]) dataBuckets[label] = { males: 0, females: 0 };
+
+    if (gender.toLowerCase() === 'male') dataBuckets[label].males += 1;
+    else dataBuckets[label].females += 1;
     
-    // Keep last 20 points
-    if (chart.data.labels.length > 20) {
-      chart.data.labels.shift();
-      chart.data.datasets[0].data.shift();
-      chart.data.datasets[1].data.shift();
-    }
-    
-    chart.update('none');
+    updateChart();
   }
 </script>
 
@@ -202,10 +205,15 @@
   
   <div class="chart-wrapper" class:loading>
     <canvas bind:this={canvas}></canvas>
+    
     {#if loading}
       <div class="loading-overlay">
         <div class="spinner"></div>
       </div>
+    {:else if isEmpty}
+        <div class="empty-message">
+            <span>Waiting for traffic data...</span>
+        </div>
     {/if}
   </div>
 </div>
@@ -255,29 +263,20 @@
     text-transform: uppercase;
   }
   
-  .range-btn:hover {
-    color: #f0f6fc;
-  }
+  .range-btn:hover { color: #f0f6fc; }
+  .range-btn.active { background: #6366f1; color: white; }
   
-  .range-btn.active {
-    background: #6366f1;
-    color: white;
-  }
+  .chart-wrapper { position: relative; height: 250px; }
+  .chart-wrapper.loading canvas { opacity: 0.5; }
   
-  .chart-wrapper {
-    position: relative;
-    height: 250px;
-  }
-  
-  .chart-wrapper.loading canvas {
-    opacity: 0.5;
-  }
-  
-  .loading-overlay {
+  .loading-overlay, .empty-message {
     position: absolute;
     top: 50%;
     left: 50%;
     transform: translate(-50%, -50%);
+    color: #8b949e;
+    font-size: 0.9rem;
+    text-align: center;
   }
   
   .spinner {
@@ -289,7 +288,5 @@
     animation: spin 1s linear infinite;
   }
   
-  @keyframes spin {
-    to { transform: rotate(360deg); }
-  }
+  @keyframes spin { to { transform: rotate(360deg); } }
 </style>

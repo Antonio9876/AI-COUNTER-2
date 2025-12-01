@@ -14,8 +14,10 @@
   },
   "dependencies": {
     "chart.js": "^4.4.1",
-    "svelte-chartjs": "^3.1.5",
-    "mqtt": "^5.3.4"
+    "chartjs-adapter-date-fns": "^3.0.0",
+    "date-fns": "^4.1.0",
+    "mqtt": "^5.3.4",
+    "svelte-chartjs": "^3.1.5"
   },
   "type": "module"
 }

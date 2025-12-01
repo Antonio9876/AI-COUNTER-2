@@ -13,29 +13,27 @@
   
   let ws = null;
   let showAIModal = false;
-  let trafficChart;
+  let trafficChart; // Reference to the Chart Component
   
   // Load initial data from API
   async function loadData() {
     if (!$device.deviceId) return;
     
     try {
-      // 1. Get Device Status (Online/Offline) explicitly
+      // 1. Get Device Status
       const deviceInfo = await deviceApi.get($device.deviceId);
       device.updateStatus(deviceInfo.is_online, deviceInfo.camera_resolution);
 
-      // 2. Get Current Stats (Active people, FPS)
+      // 2. Get Current Stats
       const currentStats = await statsApi.current($device.deviceId);
       stats.updateStats(currentStats);
       
-      // 3. Get Recent Events (Fill the feed)
+      // 3. Get Recent Events
       const events = await eventsApi.recent($device.deviceId);
-      // Clear existing events before adding new ones to avoid duplicates on re-render
       stats.reset(); 
       events.reverse().forEach(event => {
         stats.addEvent(event);
       });
-      // Re-apply current stats after reset
       stats.updateStats(currentStats);
 
     } catch (err) {
@@ -46,7 +44,6 @@
   function connectWebSocket() {
     if (!$device.deviceId || !$auth.token) return;
     
-    // Close existing connection if any
     if (ws) ws.close();
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -69,7 +66,6 @@
     
     ws.onclose = () => {
       console.log('WebSocket disconnected');
-      // Only reconnect if we are still on this page
       if (window.location.pathname === '/' || window.location.pathname === '/dashboard') {
           setTimeout(connectWebSocket, 3000);
       }
@@ -83,13 +79,16 @@
   function handleWebSocketMessage(message) {
     if (message.type === 'statistics') {
       stats.updateStats(message.data);
-      // If we are getting stats, the device is definitely online
       device.updateStatus(true); 
     } 
     else if (message.type === 'events' || message.type === 'event' || message.type === 'person_detected') {
+      // 1. Add to Stats Store (Live Feed)
       stats.addEvent(message.data);
+      
+      // 2. Update the Chart in Real-Time!
       if (trafficChart) {
-          // Update chart in real-time (optional, usually handled by stats update)
+          // message.data.gender should be "Male" or "Female"
+          trafficChart.addDataPoint(message.data.gender);
       }
     } 
     else if (message.type === 'status') {
@@ -107,7 +106,7 @@
   
   onDestroy(() => {
     if (ws) {
-      ws.onclose = null; // Prevent reconnect loop after destroy
+      ws.onclose = null;
       ws.close();
     }
   });
@@ -174,6 +173,7 @@
   
   <div class="main-grid">
     <div class="chart-section">
+      <!-- Bind the component to the variable trafficChart so we can call its methods -->
       <TrafficChart bind:this={trafficChart} />
     </div>
     <div class="feed-section">

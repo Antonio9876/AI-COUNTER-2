@@ -21,16 +21,15 @@ from auth import (
 )
 from mqtt_client import mqtt_client
 
-# --- SCHEMA DEFINITION ---
+# --- SCHEMA ---
 class DeviceConnectRequest(BaseModel):
     device_id: str
     broker_ip: Optional[str] = None
     name: Optional[str] = None
 
-# Create database tables
 Base.metadata.create_all(bind=engine)
 
-# --- WEBSOCKET MANAGER ---
+# --- WEBSOCKET ---
 class ConnectionManager:
     def __init__(self):
         self.active_connections: Dict[str, Set[WebSocket]] = {}
@@ -58,53 +57,35 @@ class ConnectionManager:
                 self.active_connections[device_id].discard(conn)
 
 manager = ConnectionManager()
-
-# --- GLOBAL LOOP VARIABLE ---
-# This is the "Portal" reference we need
 app_loop = None
 
-# --- MQTT HANDLER (THREAD SAFE FIX) ---
+# --- MQTT HANDLER ---
 def handle_mqtt_message(device_id: str, message_type: str, payload: dict):
-    """
-    This runs in the MQTT Thread. 
-    It MUST use run_coroutine_threadsafe to talk to the Main Thread.
-    """
     global app_loop
     if app_loop and app_loop.is_running():
         asyncio.run_coroutine_threadsafe(
             process_mqtt_message(device_id, message_type, payload), 
             app_loop
         )
-    else:
-        print("[MQTT] ⚠ Error: Main event loop is not ready yet.")
 
 async def process_mqtt_message(device_id: str, message_type: str, payload: dict):
-    """
-    This runs in the Main Async Thread.
-    It can safely touch the DB and WebSockets.
-    """
     db = next(get_db())
     try:
-        # 1. Find or Create Device
         device = db.query(Device).filter(Device.device_id == device_id).first()
         if not device:
-            print(f"[MQTT] New device detected: {device_id}")
             device = Device(device_id=device_id, name=f"Jetson {device_id}")
             db.add(device)
             db.commit()
             db.refresh(device)
         
-        # 2. Handle Message Types
         if message_type == "status":
             device.is_online = payload.get("status") == "online"
             device.camera_resolution = payload.get("camera_resolution", "1280x720")
             device.last_seen = datetime.utcnow()
             db.commit()
-            print(f"[MQTT] Device {device_id} is now {payload.get('status')}")
         
         elif message_type == "events" or message_type == "person_detected":
             bbox = payload.get("bbox", {})
-            # Coordinate normalization
             if "x1" in bbox:
                 x, y, w, h = bbox["x1"], bbox["y1"], bbox["x2"]-bbox["x1"], bbox["y2"]-bbox["y1"]
             else:
@@ -118,8 +99,7 @@ async def process_mqtt_message(device_id: str, message_type: str, payload: dict)
             )
             db.add(event)
             db.commit()
-            # Normalize type for frontend
-            message_type = "events" 
+            message_type = "events" # Normalize for frontend
         
         elif message_type == "statistics":
             stat = Statistics(
@@ -132,7 +112,6 @@ async def process_mqtt_message(device_id: str, message_type: str, payload: dict)
             db.add(stat)
             db.commit()
         
-        # 3. Broadcast to Frontend
         await manager.broadcast_to_device(device_id, {
             "type": message_type,
             "data": payload,
@@ -146,10 +125,8 @@ async def process_mqtt_message(device_id: str, message_type: str, payload: dict)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # CAPTURE THE LOOP ON STARTUP
     global app_loop
     app_loop = asyncio.get_running_loop()
-    
     print("[App] Starting EdgeSight Analytics Backend")
     mqtt_client.set_callback(handle_mqtt_message)
     mqtt_client.connect()
@@ -173,7 +150,6 @@ app.add_middleware(
 async def register(user_data: UserCreate, db: Session = Depends(get_db)):
     if db.query(User).filter(User.username == user_data.username).first():
         raise HTTPException(status_code=400, detail="Username already registered")
-    
     user = User(
         username=user_data.username,
         email=user_data.email,
@@ -202,7 +178,6 @@ async def connect_device(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    # Switch MQTT Broker IP
     if device_data.broker_ip:
         mqtt_client.change_broker(device_data.broker_ip)
     
@@ -239,18 +214,73 @@ async def get_current_statistics(device_id: str, db: Session = Depends(get_db)):
         "camera_resolution": device.camera_resolution
     }
 
+# --- REAL CHART LOGIC ---
 @app.get("/api/statistics/{device_id}/chart", response_model=ChartDataResponse)
-async def get_chart_data(device_id: str, time_range: str = "minute", db: Session = Depends(get_db)):
-    # Simple chart logic
+async def get_chart_data(
+    device_id: str,
+    time_range: str = Query("minute", regex="^(minute|hour|day|month|year)$"),
+    db: Session = Depends(get_db)
+):
     device = db.query(Device).filter(Device.device_id == device_id).first()
-    if not device: return ChartDataResponse(data=[], time_range=time_range)
+    if not device:
+        return ChartDataResponse(data=[], time_range=time_range)
     
     now = datetime.utcnow()
-    start_time = now - timedelta(hours=1) if time_range == "minute" else now - timedelta(days=1)
     
-    events = db.query(Event).filter(Event.device_id == device.id, Event.timestamp >= start_time).all()
-    # (Simplified grouping for brevity, returns empty if no data)
-    return ChartDataResponse(data=[], time_range=time_range)
+    # Define aggregation logic
+    if time_range == "minute":
+        # Last hour, grouped by minute
+        start_time = now - timedelta(hours=1)
+        interval = timedelta(minutes=1)
+        fmt = "%H:%M"
+    elif time_range == "hour":
+        # Last 24 hours, grouped by hour
+        start_time = now - timedelta(hours=24)
+        interval = timedelta(hours=1)
+        fmt = "%H:00"
+    elif time_range == "day":
+        start_time = now - timedelta(days=7)
+        interval = timedelta(days=1)
+        fmt = "%m/%d"
+    else:
+        start_time = now - timedelta(days=30)
+        interval = timedelta(days=1)
+        fmt = "%Y-%m-%d"
+    
+    events = db.query(Event).filter(
+        Event.device_id == device.id,
+        Event.timestamp >= start_time
+    ).order_by(Event.timestamp).all()
+    
+    # Bucket data in Python
+    buckets = {}
+    curr = start_time
+    # Initialize empty buckets
+    while curr <= now:
+        buckets[curr.strftime(fmt)] = {"males": 0, "females": 0}
+        curr += interval
+
+    # Fill buckets
+    for e in events:
+        label = e.timestamp.strftime(fmt)
+        if label in buckets:
+            if e.gender.lower() == "male":
+                buckets[label]["males"] += 1
+            else:
+                buckets[label]["females"] += 1
+    
+    # Convert to list
+    data_points = []
+    for label, counts in buckets.items():
+        data_points.append(ChartDataPoint(
+            timestamp=now.isoformat(), # Placeholder
+            label=label,
+            males=counts["males"],
+            females=counts["females"],
+            total=counts["males"] + counts["females"]
+        ))
+        
+    return ChartDataResponse(data=data_points, time_range=time_range)
 
 @app.get("/api/events/{device_id}/recent", response_model=List[EventResponse])
 async def get_recent_events(device_id: str, limit: int = 20, db: Session = Depends(get_db)):
@@ -260,8 +290,8 @@ async def get_recent_events(device_id: str, limit: int = 20, db: Session = Depen
 
 @app.post("/api/reports/{device_id}/generate")
 async def generate_ai_report(device_id: str, report_request: AIReportRequest, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    # Placeholder report logic
-    report_content = "AI Analysis Report: Traffic is normal."
+    # Placeholder report logic preserved
+    report_content = "AI Analysis: Traffic flow is optimal."
     report = AIReport(device_id=1, user_id=current_user.id, report_content=report_content, time_range_start=datetime.utcnow(), time_range_end=datetime.utcnow())
     return {"id": 1, "report_content": report_content, "created_at": datetime.utcnow().isoformat()}
 
