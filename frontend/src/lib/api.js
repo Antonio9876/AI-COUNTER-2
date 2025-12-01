@@ -66,10 +66,10 @@ export const authApi = {
 
 // Device API
 export const deviceApi = {
-  connect: (device_id) =>
+  connect: (device_id, broker_ip = null, name = null) =>
     fetchApi('/devices/connect', {
       method: 'POST',
-      body: JSON.stringify({ device_id })
+      body: JSON.stringify({ device_id, broker_ip, name })
     }),
   
   list: () => fetchApi('/devices'),
@@ -98,16 +98,4 @@ export const reportsApi = {
       method: 'POST',
       body: JSON.stringify({ time_range })
     })
-};
-
-// Simulation API
-export const simulationApi = {
-  start: (device_id) =>
-    fetchApi(`/simulation/${device_id}/start`, { method: 'POST' }),
-  
-  stop: (device_id) =>
-    fetchApi(`/simulation/${device_id}/stop`, { method: 'POST' }),
-  
-  event: (device_id) =>
-    fetchApi(`/simulation/${device_id}/event`, { method: 'POST' })
 };

@@ -17,6 +17,7 @@ const translations = {
     // Navigation
     dashboard: 'Dashboard',
     analytics: 'Analytics',
+    devices: 'Devices', // Added new menu item
     settings: 'Settings',
     
     // Dashboard
@@ -41,11 +42,8 @@ const translations = {
     // Status
     online: 'Online',
     offline: 'Offline',
-    simulationMode: 'Simulation Mode',
     
     // Actions
-    startSim: 'Start Sim',
-    stopSim: 'Stop Sim',
     generateAiReport: 'Generate AI Report',
     close: 'Close',
     
@@ -72,7 +70,6 @@ const translations = {
     device: 'Device'
   },
   hr: {
-    // Auth
     login: 'Prijava',
     register: 'Registracija',
     username: 'Korisničko ime',
@@ -82,13 +79,10 @@ const translations = {
     accessControl: 'Kontrola pristupa',
     connectSystem: 'Poveži sustav',
     deviceId: 'ID uređaja',
-    
-    // Navigation
     dashboard: 'Nadzorna ploča',
     analytics: 'Analitika',
+    devices: 'Uređaji',
     settings: 'Postavke',
-    
-    // Dashboard
     activeNow: 'Trenutno aktivno',
     liveTracking: 'Praćenje uživo',
     totalDetected: 'Ukupno otkriveno',
@@ -99,49 +93,29 @@ const translations = {
     inferenceSpeed: 'Brzina obrade',
     trafficTrend: 'Trend prometa',
     liveFeed: 'Prijenos uživo',
-    
-    // Time ranges
     minute: 'MINUTA',
     hour: 'SAT',
     day: 'DAN',
     month: 'MJESEC',
     year: 'GODINA',
-    
-    // Status
     online: 'Online',
     offline: 'Offline',
-    simulationMode: 'Simulacijski način',
-    
-    // Actions
-    startSim: 'Pokreni sim',
-    stopSim: 'Zaustavi sim',
     generateAiReport: 'Generiraj AI izvještaj',
     close: 'Zatvori',
-    
-    // AI Report
     aiAnalysis: 'AI Analiza',
     generatingReport: 'Generiranje izvještaja...',
-    
-    // Gender
     male: 'Muški',
     female: 'Ženski',
-    
-    // Errors
     connectionError: 'Greška veze',
     invalidCredentials: 'Neispravni podaci',
     deviceNotFound: 'Uređaj nije pronađen',
-    
-    // Analytics
     historicalData: 'Povijesni podaci',
     exportData: 'Izvezi podatke',
     dateRange: 'Raspon datuma',
-    
-    // Misc
     language: 'JEZIK',
     device: 'Uređaj'
   },
   de: {
-    // Auth
     login: 'Anmelden',
     register: 'Registrieren',
     username: 'Benutzername',
@@ -151,13 +125,10 @@ const translations = {
     accessControl: 'Zugangskontrolle',
     connectSystem: 'System verbinden',
     deviceId: 'Geräte-ID',
-    
-    // Navigation
     dashboard: 'Dashboard',
     analytics: 'Analytik',
+    devices: 'Geräte',
     settings: 'Einstellungen',
-    
-    // Dashboard
     activeNow: 'Jetzt aktiv',
     liveTracking: 'Live-Verfolgung',
     totalDetected: 'Gesamt erkannt',
@@ -168,50 +139,30 @@ const translations = {
     inferenceSpeed: 'Verarbeitungsgeschwindigkeit',
     trafficTrend: 'Verkehrstrend',
     liveFeed: 'Live-Feed',
-    
-    // Time ranges
     minute: 'MINUTE',
     hour: 'STUNDE',
     day: 'TAG',
     month: 'MONAT',
     year: 'JAHR',
-    
-    // Status
     online: 'Online',
     offline: 'Offline',
-    simulationMode: 'Simulationsmodus',
-    
-    // Actions
-    startSim: 'Sim starten',
-    stopSim: 'Sim stoppen',
     generateAiReport: 'KI-Bericht erstellen',
     close: 'Schließen',
-    
-    // AI Report
     aiAnalysis: 'KI-Analyse',
     generatingReport: 'Bericht wird erstellt...',
-    
-    // Gender
     male: 'Männlich',
     female: 'Weiblich',
-    
-    // Errors
     connectionError: 'Verbindungsfehler',
     invalidCredentials: 'Ungültige Anmeldedaten',
     deviceNotFound: 'Gerät nicht gefunden',
-    
-    // Analytics
     historicalData: 'Historische Daten',
     exportData: 'Daten exportieren',
     dateRange: 'Datumsbereich',
-    
-    // Misc
     language: 'SPRACHE',
     device: 'Gerät'
   }
 };
 
-// Create language store
 function createI18nStore() {
   const stored = typeof localStorage !== 'undefined' 
     ? localStorage.getItem('language') 
@@ -232,10 +183,8 @@ function createI18nStore() {
 
 export const language = createI18nStore();
 
-// Derived store for current translations
 export const t = derived(language, $lang => {
   return (key) => translations[$lang]?.[key] || translations['en'][key] || key;
 });
 
-// Get all available languages
 export const availableLanguages = ['en', 'hr', 'de'];

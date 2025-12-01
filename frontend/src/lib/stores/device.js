@@ -11,8 +11,7 @@ function createDeviceStore() {
     : { 
         deviceId: null, 
         isOnline: false, 
-        cameraResolution: '1280x720',
-        isSimulating: false
+        cameraResolution: '1280x720'
       };
 
   const { subscribe, set, update } = writable(initialState);
@@ -23,8 +22,7 @@ function createDeviceStore() {
       const deviceData = {
         deviceId: device.device_id || device.deviceId,
         isOnline: device.is_online || device.isOnline || false,
-        cameraResolution: device.camera_resolution || device.cameraResolution || '1280x720',
-        isSimulating: false
+        cameraResolution: device.camera_resolution || device.cameraResolution || '1280x720'
       };
       localStorage.setItem('currentDevice', JSON.stringify(deviceData));
       set(deviceData);
@@ -40,16 +38,9 @@ function createDeviceStore() {
         return newState;
       });
     },
-    setSimulating: (isSimulating) => {
-      update(state => {
-        const newState = { ...state, isSimulating };
-        localStorage.setItem('currentDevice', JSON.stringify(newState));
-        return newState;
-      });
-    },
     clear: () => {
       localStorage.removeItem('currentDevice');
-      set({ deviceId: null, isOnline: false, cameraResolution: '1280x720', isSimulating: false });
+      set({ deviceId: null, isOnline: false, cameraResolution: '1280x720' });
     }
   };
 }

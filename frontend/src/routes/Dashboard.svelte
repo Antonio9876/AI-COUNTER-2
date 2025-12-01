@@ -4,7 +4,7 @@
   import { device } from '../lib/stores/device.js';
   import { stats, totalDetected, genderDistribution } from '../lib/stores/stats.js';
   import { auth } from '../lib/stores/auth.js';
-  import { statsApi, eventsApi, simulationApi } from '../lib/api.js';
+  import { statsApi, eventsApi, deviceApi } from '../lib/api.js';
   
   import StatCard from '../lib/components/StatCard.svelte';
   import TrafficChart from '../lib/components/TrafficChart.svelte';
@@ -13,33 +13,42 @@
   
   let ws = null;
   let showAIModal = false;
-  let simulationInterval = null;
   let trafficChart;
   
-  // Load initial data
+  // Load initial data from API
   async function loadData() {
     if (!$device.deviceId) return;
     
     try {
-      // Load current stats
+      // 1. Get Device Status (Online/Offline) explicitly
+      const deviceInfo = await deviceApi.get($device.deviceId);
+      device.updateStatus(deviceInfo.is_online, deviceInfo.camera_resolution);
+
+      // 2. Get Current Stats (Active people, FPS)
       const currentStats = await statsApi.current($device.deviceId);
       stats.updateStats(currentStats);
-      device.updateStatus(currentStats.is_online, currentStats.camera_resolution);
       
-      // Load recent events
+      // 3. Get Recent Events (Fill the feed)
       const events = await eventsApi.recent($device.deviceId);
+      // Clear existing events before adding new ones to avoid duplicates on re-render
+      stats.reset(); 
       events.reverse().forEach(event => {
         stats.addEvent(event);
       });
+      // Re-apply current stats after reset
+      stats.updateStats(currentStats);
+
     } catch (err) {
       console.error('Failed to load data:', err);
     }
   }
   
-  // Connect to WebSocket
   function connectWebSocket() {
     if (!$device.deviceId || !$auth.token) return;
     
+    // Close existing connection if any
+    if (ws) ws.close();
+
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${protocol}//${window.location.host}/ws/${$device.deviceId}?token=${$auth.token}`;
     
@@ -60,8 +69,10 @@
     
     ws.onclose = () => {
       console.log('WebSocket disconnected');
-      // Reconnect after 3 seconds
-      setTimeout(connectWebSocket, 3000);
+      // Only reconnect if we are still on this page
+      if (window.location.pathname === '/' || window.location.pathname === '/dashboard') {
+          setTimeout(connectWebSocket, 3000);
+      }
     };
     
     ws.onerror = (err) => {
@@ -72,44 +83,20 @@
   function handleWebSocketMessage(message) {
     if (message.type === 'statistics') {
       stats.updateStats(message.data);
-    } else if (message.type === 'event') {
+      // If we are getting stats, the device is definitely online
+      device.updateStatus(true); 
+    } 
+    else if (message.type === 'events' || message.type === 'event' || message.type === 'person_detected') {
       stats.addEvent(message.data);
-    } else if (message.type === 'status') {
+      if (trafficChart) {
+          // Update chart in real-time (optional, usually handled by stats update)
+      }
+    } 
+    else if (message.type === 'status') {
       device.updateStatus(
         message.data.status === 'online',
         message.data.camera_resolution
       );
-    }
-  }
-  
-  // Simulation controls
-  async function toggleSimulation() {
-    if (!$device.deviceId) return;
-    
-    if ($device.isSimulating) {
-      // Stop simulation
-      await simulationApi.stop($device.deviceId);
-      device.setSimulating(false);
-      if (simulationInterval) {
-        clearInterval(simulationInterval);
-        simulationInterval = null;
-      }
-    } else {
-      // Start simulation
-      await simulationApi.start($device.deviceId);
-      device.setSimulating(true);
-      device.updateStatus(true);
-      
-      // Generate random events every 1-3 seconds
-      simulationInterval = setInterval(async () => {
-        try {
-          const result = await simulationApi.event($device.deviceId);
-          stats.updateStats(result.statistics);
-          stats.addEvent(result.event);
-        } catch (err) {
-          console.error('Simulation event failed:', err);
-        }
-      }, 1000 + Math.random() * 2000);
     }
   }
   
@@ -120,10 +107,8 @@
   
   onDestroy(() => {
     if (ws) {
+      ws.onclose = null; // Prevent reconnect loop after destroy
       ws.close();
-    }
-    if (simulationInterval) {
-      clearInterval(simulationInterval);
     }
   });
 </script>
@@ -145,26 +130,9 @@
           </span>
         {/if}
         <span class="badge resolution">{$device.cameraResolution}</span>
-        {#if $device.isSimulating}
-          <span class="badge simulation">{$t('simulationMode')}</span>
-        {/if}
       </div>
     </div>
     <div class="header-right">
-      <button class="sim-btn" on:click={toggleSimulation}>
-        {#if $device.isSimulating}
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <rect x="6" y="4" width="4" height="16"/>
-            <rect x="14" y="4" width="4" height="16"/>
-          </svg>
-          {$t('stopSim')}
-        {:else}
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <polygon points="5,3 19,12 5,21"/>
-          </svg>
-          {$t('startSim')}
-        {/if}
-      </button>
       <button class="ai-btn" on:click={() => showAIModal = true}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <circle cx="12" cy="12" r="10"/>
@@ -269,11 +237,6 @@
     color: #6366f1;
   }
   
-  .badge.simulation {
-    background: rgba(236, 72, 153, 0.15);
-    color: #ec4899;
-  }
-  
   .status-dot {
     width: 6px;
     height: 6px;
@@ -295,7 +258,6 @@
     gap: 0.75rem;
   }
   
-  .sim-btn,
   .ai-btn {
     display: flex;
     align-items: center;
@@ -306,19 +268,6 @@
     font-weight: 500;
     cursor: pointer;
     transition: all 0.2s ease;
-  }
-  
-  .sim-btn {
-    background: rgba(99, 102, 241, 0.1);
-    border: 1px solid rgba(99, 102, 241, 0.3);
-    color: #6366f1;
-  }
-  
-  .sim-btn:hover {
-    background: rgba(99, 102, 241, 0.2);
-  }
-  
-  .ai-btn {
     background: linear-gradient(135deg, #ec4899 0%, #6366f1 100%);
     border: none;
     color: white;
@@ -329,7 +278,6 @@
     box-shadow: 0 4px 15px rgba(236, 72, 153, 0.4);
   }
   
-  .sim-btn svg,
   .ai-btn svg {
     width: 16px;
     height: 16px;

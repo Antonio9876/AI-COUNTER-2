@@ -6,6 +6,7 @@
   import Login from './routes/Login.svelte';
   import Dashboard from './routes/Dashboard.svelte';
   import Analytics from './routes/Analytics.svelte';
+  import Devices from './routes/Devices.svelte'; // Import the new page
   import Sidebar from './lib/components/Sidebar.svelte';
   
   let currentPage = 'dashboard';
@@ -17,7 +18,7 @@
 </script>
 
 <div class="app">
-  {#if !$isAuthenticated || !$isDeviceConnected}
+  {#if !$isAuthenticated}
     <Login />
   {:else}
     <div class="app-layout">
@@ -27,6 +28,8 @@
           <Dashboard />
         {:else if currentPage === 'analytics'}
           <Analytics />
+        {:else if currentPage === 'devices'}
+          <Devices />
         {/if}
       </main>
     </div>

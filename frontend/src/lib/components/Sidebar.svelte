@@ -28,7 +28,7 @@
       <h1>EdgeSight</h1>
       <p class="device-info">
         {#if $device.deviceId}
-          <span class="device-name">Jetson Orin</span>
+          <span class="device-name">Connected to:</span>
           <span class="device-id">{$device.deviceId}</span>
         {/if}
       </p>
@@ -50,6 +50,18 @@
       <span>{$t('dashboard')}</span>
     </button>
     
+    <button 
+      class="nav-item"
+      class:active={currentPage === 'devices'}
+      on:click={() => currentPage = 'devices'}
+    >
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <rect x="4" y="4" width="16" height="16" rx="2"/>
+        <rect x="9" y="9" width="6" height="6"/>
+      </svg>
+      <span>{$t('devices')}</span>
+    </button>
+
     <button 
       class="nav-item"
       class:active={currentPage === 'analytics'}
