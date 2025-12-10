@@ -1,44 +1,54 @@
 import { writable, derived } from 'svelte/store';
 
-// Create a writable store for auth state
+// Initialize auth store with data from localStorage if available
 function createAuthStore() {
-  // Try to get initial state from localStorage
-  const storedAuth = typeof localStorage !== 'undefined' 
-    ? localStorage.getItem('auth') 
+  const stored = typeof localStorage !== 'undefined'
+    ? localStorage.getItem('auth_token')
     : null;
-  
-  const initialState = storedAuth 
-    ? JSON.parse(storedAuth) 
-    : { user: null, token: null, isAuthenticated: false };
 
-  const { subscribe, set, update } = writable(initialState);
+  let initialValue = { token: null, user: null };
+
+  if (stored) {
+    try {
+      initialValue = JSON.parse(stored);
+    } catch (e) {
+      console.error('Failed to parse stored auth:', e);
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem('auth_token');
+      }
+    }
+  }
+
+  const { subscribe, set, update } = writable(initialValue);
 
   return {
     subscribe,
-    login: (token, user) => {
-      const authData = { user, token, isAuthenticated: true };
-      localStorage.setItem('auth', JSON.stringify(authData));
-      set(authData);
+    // set full auth object { token, user }
+    set: (value) => {
+      set(value);
+      if (typeof localStorage !== 'undefined') {
+        if (value && value.token) {
+          localStorage.setItem('auth_token', JSON.stringify(value));
+        } else {
+          localStorage.removeItem('auth_token');
+        }
+      }
     },
+    // convenient logout helper
     logout: () => {
-      localStorage.removeItem('auth');
-      localStorage.removeItem('currentDevice');
-      set({ user: null, token: null, isAuthenticated: false });
+      set({ token: null, user: null });
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem('auth_token');
+      }
     },
-    updateUser: (user) => {
-      update(state => {
-        const newState = { ...state, user };
-        localStorage.setItem('auth', JSON.stringify(newState));
-        return newState;
-      });
-    }
+    update
   };
 }
 
+// main auth store
 export const auth = createAuthStore();
 
-// Derived store for just the token
-export const token = derived(auth, $auth => $auth.token);
-
-// Derived store for checking if authenticated
-export const isAuthenticated = derived(auth, $auth => $auth.isAuthenticated);
+// derived store for boolean "is user logged in?"
+export const isAuthenticated = derived(auth, ($auth) => {
+  return !!($auth && $auth.token);
+});

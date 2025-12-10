@@ -13,23 +13,30 @@
   
   let ws = null;
   let showAIModal = false;
-  let trafficChart; // Reference to the Chart Component
+  let trafficChart;
   
   // Load initial data from API
   async function loadData() {
-    if (!$device.deviceId) return;
+    if (!$device.deviceId) {
+      console.error('No device ID set');
+      return;
+    }
     
     try {
       // 1. Get Device Status
       const deviceInfo = await deviceApi.get($device.deviceId);
-      device.updateStatus(deviceInfo.is_online, deviceInfo.camera_resolution);
+      if (deviceInfo) {
+        device.updateStatus(deviceInfo.is_online, deviceInfo.camera_resolution);
+      }
 
       // 2. Get Current Stats
       const currentStats = await statsApi.current($device.deviceId);
       stats.updateStats(currentStats);
+      console.log('[Dashboard] Loaded stats:', currentStats);
       
       // 3. Get Recent Events
       const events = await eventsApi.recent($device.deviceId);
+      console.log('[Dashboard] Loaded events:', events.length);
       stats.reset(); 
       events.reverse().forEach(event => {
         stats.addEvent(event);
@@ -42,17 +49,18 @@
   }
   
   function connectWebSocket() {
-    if (!$device.deviceId || !$auth.token) return;
+    if (!$device.deviceId) return;
     
     if (ws) ws.close();
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/ws/${$device.deviceId}?token=${$auth.token}`;
+    const wsUrl = `${protocol}//${window.location.hostname}:8000/ws/${$device.deviceId}`;
     
+    console.log('[WebSocket] Connecting to:', wsUrl);
     ws = new WebSocket(wsUrl);
     
     ws.onopen = () => {
-      console.log('WebSocket connected');
+      console.log('[WebSocket] Connected');
     };
     
     ws.onmessage = (event) => {
@@ -60,35 +68,34 @@
         const message = JSON.parse(event.data);
         handleWebSocketMessage(message);
       } catch (err) {
-        console.error('Failed to parse WebSocket message:', err);
+        console.error('[WebSocket] Failed to parse message:', err);
       }
     };
     
     ws.onclose = () => {
-      console.log('WebSocket disconnected');
+      console.log('[WebSocket] Disconnected');
       if (window.location.pathname === '/' || window.location.pathname === '/dashboard') {
-          setTimeout(connectWebSocket, 3000);
+        setTimeout(connectWebSocket, 3000);
       }
     };
     
     ws.onerror = (err) => {
-      console.error('WebSocket error:', err);
+      console.error('[WebSocket] Error:', err);
     };
   }
   
   function handleWebSocketMessage(message) {
+    console.log('[WebSocket] Received:', message.type, message.data);
+    
     if (message.type === 'statistics') {
       stats.updateStats(message.data);
       device.updateStatus(true); 
     } 
     else if (message.type === 'events' || message.type === 'event' || message.type === 'person_detected') {
-      // 1. Add to Stats Store (Live Feed)
       stats.addEvent(message.data);
       
-      // 2. Update the Chart in Real-Time!
       if (trafficChart) {
-          // message.data.gender should be "Male" or "Female"
-          trafficChart.addDataPoint(message.data.gender);
+        trafficChart.addDataPoint(message.data.gender);
       }
     } 
     else if (message.type === 'status') {
@@ -99,11 +106,16 @@
     }
   }
   
-  onMount(() => {
-    loadData();
+  onMount(async () => {
+    if (!$device || !$device.deviceId) {
+      console.error('No device selected');
+      return; // Just stop, don't redirect
+    }
+    
+    await loadData();
     connectWebSocket();
   });
-  
+
   onDestroy(() => {
     if (ws) {
       ws.onclose = null;
@@ -113,73 +125,80 @@
 </script>
 
 <div class="dashboard">
-  <header class="dashboard-header">
-    <div class="header-left">
-      <h1>{$t('dashboard')}</h1>
-      <div class="status-badges">
-        {#if $device.isOnline}
-          <span class="badge online">
-            <span class="status-dot"></span>
-            {$t('online')}
-          </span>
-        {:else}
-          <span class="badge offline">
-            <span class="status-dot"></span>
-            {$t('offline')}
-          </span>
-        {/if}
-        <span class="badge resolution">{$device.cameraResolution}</span>
+  {#if !$device || !$device.deviceId}
+    <div style="padding: 2rem; text-align: center; color: white;">
+      <h2>No device selected</h2>
+      <p>Please <a href="/devices" style="color: #6366f1;">select a device</a> first.</p>
+    </div>
+  {:else}
+    <header class="dashboard-header">
+      <div class="header-left">
+        <h1>{$t('dashboard')}</h1>
+        <div class="status-badges">
+          {#if $device.isOnline}
+            <span class="badge online">
+              <span class="status-dot"></span>
+              {$t('online')}
+            </span>
+          {:else}
+            <span class="badge offline">
+              <span class="status-dot"></span>
+              {$t('offline')}
+            </span>
+          {/if}
+          <span class="badge resolution">{$device.cameraResolution}</span>
+          <span class="badge device-id">ID: {$device.deviceId}</span>
+        </div>
+      </div>
+      <div class="header-right">
+        <button class="ai-btn" on:click={() => showAIModal = true}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            ircle cx="12" cy="12" r="10"/>
+            <path d="M12 6v6l4 2"/>
+          </svg>
+          {$t('generateAiReport')}
+        </button>
+      </div>
+    </header>
+    
+    <div class="stats-grid">
+      <StatCard 
+        title={$t('activeNow')} 
+        value={$stats.activePeople} 
+        subtitle={$t('liveTracking')}
+        icon="people"
+      />
+      <StatCard 
+        title={$t('totalDetected')} 
+        value={$totalDetected} 
+        subtitle={$t('uniqueIdsSinceBoot')}
+        icon="counter"
+        trend="up"
+      />
+      <StatCard 
+        title={$t('genderDistribution')} 
+        value="{$genderDistribution}%" 
+        subtitle={$t('maleFemale')}
+        icon="gender"
+      />
+      <StatCard 
+        title={$t('fps')} 
+        value={$stats.fps.toFixed(1)} 
+        subtitle={$t('inferenceSpeed')}
+        icon="speed"
+        trend="up"
+      />
+    </div>
+    
+    <div class="main-grid">
+      <div class="chart-section">
+        <TrafficChart bind:this={trafficChart} />
+      </div>
+      <div class="feed-section">
+        <LiveFeed />
       </div>
     </div>
-    <div class="header-right">
-      <button class="ai-btn" on:click={() => showAIModal = true}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="12" cy="12" r="10"/>
-          <path d="M12 6v6l4 2"/>
-        </svg>
-        {$t('generateAiReport')}
-      </button>
-    </div>
-  </header>
-  
-  <div class="stats-grid">
-    <StatCard 
-      title={$t('activeNow')} 
-      value={$stats.activePeople} 
-      subtitle={$t('liveTracking')}
-      icon="people"
-    />
-    <StatCard 
-      title={$t('totalDetected')} 
-      value={$totalDetected} 
-      subtitle={$t('uniqueIdsSinceBoot')}
-      icon="counter"
-      trend="up"
-    />
-    <StatCard 
-      title={$t('genderDistribution')} 
-      value="{$genderDistribution}%" 
-      subtitle={$t('maleFemale')}
-      icon="gender"
-    />
-    <StatCard 
-      title={$t('fps')} 
-      value={$stats.fps.toFixed(1)} 
-      subtitle={$t('inferenceSpeed')}
-      icon="speed"
-      trend="up"
-    />
-  </div>
-  
-  <div class="main-grid">
-    <div class="chart-section">
-      <!-- Bind the component to the variable trafficChart so we can call its methods -->
-      <TrafficChart bind:this={trafficChart} />
-    </div>
-    <div class="feed-section">
-      <LiveFeed />
-    </div>
-  </div>
+  {/if}
 </div>
 
 <AIReportModal bind:show={showAIModal} />
@@ -235,6 +254,12 @@
   .badge.resolution {
     background: rgba(99, 102, 241, 0.15);
     color: #6366f1;
+  }
+  
+  .badge.device-id {
+    background: rgba(156, 163, 175, 0.15);
+    color: #9ca3af;
+    font-family: monospace;
   }
   
   .status-dot {

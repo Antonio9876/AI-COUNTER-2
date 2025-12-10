@@ -13,13 +13,13 @@ security = HTTPBearer()
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     return bcrypt.checkpw(
-        plain_password.encode('utf-8'), 
+        plain_password.encode('utf-8'),
         hashed_password.encode('utf-8')
     )
 
 def get_password_hash(password: str) -> str:
     return bcrypt.hashpw(
-        password.encode('utf-8'), 
+        password.encode('utf-8'),
         bcrypt.gensalt()
     ).decode('utf-8')
 
@@ -72,10 +72,23 @@ async def get_current_user(
     
     return user
 
-def authenticate_user(db: Session, username: str, password: str) -> Optional[User]:
-    user = db.query(User).filter(User.username == username).first()
+def authenticate_user(db: Session, username_or_email: str, password: str) -> Optional[User]:
+    """
+    Authenticate user by username OR email
+    """
+    # Try to find user by username first
+    user = db.query(User).filter(User.username == username_or_email).first()
+    
+    # If not found, try email
+    if not user:
+        user = db.query(User).filter(User.email == username_or_email).first()
+    
+    # If still not found, return None
     if not user:
         return None
+    
+    # Verify password
     if not verify_password(password, user.hashed_password):
         return None
+    
     return user

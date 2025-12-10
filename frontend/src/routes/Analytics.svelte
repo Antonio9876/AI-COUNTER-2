@@ -1,8 +1,8 @@
 <script>
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount, onDestroy, tick } from 'svelte';
   import { t } from '../lib/i18n/index.js';
   import { device } from '../lib/stores/device.js';
-  import { statsApi, eventsApi } from '../lib/api.js';
+  import { statsApi } from '../lib/api.js';
   import Chart from 'chart.js/auto';
   
   let genderChartCanvas;
@@ -17,6 +17,10 @@
   let totalFemales = 0;
   let peakHour = 'N/A';
   let avgPerHour = 0;
+
+  // New Date Selection Variables
+  let startDate = '';
+  let endDate = '';
   
   async function loadAnalyticsData() {
     if (!$device.deviceId) return;
@@ -24,7 +28,17 @@
     loading = true;
     
     try {
-      const response = await statsApi.chart($device.deviceId, timeRange);
+      let response;
+      if (timeRange === 'custom' && startDate && endDate) {
+        const startISO = new Date(startDate).toISOString();
+        const endObj = new Date(endDate);
+        endObj.setHours(23, 59, 59);
+        const endISO = endObj.toISOString();
+        response = await statsApi.chart($device.deviceId, 'custom', startISO, endISO);
+      } else {
+        response = await statsApi.chart($device.deviceId, timeRange);
+      }
+
       chartData = response.data;
       
       // Calculate totals
@@ -38,26 +52,32 @@
       peakHour = maxPoint.label;
       
       // Calculate average
-      avgPerHour = Math.round((totalMales + totalFemales) / chartData.length) || 0;
+      avgPerHour = chartData.length > 0 ? Math.round((totalMales + totalFemales) / chartData.length) : 0;
       
-      updateCharts();
     } catch (err) {
       console.error('Failed to load analytics data:', err);
     } finally {
       loading = false;
+      await tick();
+      // Ensure charts are initialized or updated
+      if (!genderChart || !hourlyChart) {
+        initCharts();
+      } else {
+        updateCharts();
+      }
     }
   }
   
   function initCharts() {
     // Gender distribution pie chart
-    if (genderChartCanvas) {
+    if (genderChartCanvas && !genderChart) {
       const ctx = genderChartCanvas.getContext('2d');
       genderChart = new Chart(ctx, {
         type: 'doughnut',
         data: {
           labels: ['Male', 'Female'],
           datasets: [{
-            data: [50, 50],
+            data: [totalMales, totalFemales], // Use current data
             backgroundColor: ['#6366f1', '#ec4899'],
             borderWidth: 0,
             hoverOffset: 4
@@ -81,23 +101,23 @@
       });
     }
     
-    // Hourly bar chart
-    if (hourlyChartCanvas) {
+    // Hourly/Trend bar chart
+    if (hourlyChartCanvas && !hourlyChart) {
       const ctx = hourlyChartCanvas.getContext('2d');
       hourlyChart = new Chart(ctx, {
         type: 'bar',
         data: {
-          labels: [],
+          labels: chartData ? chartData.map(d => d.label) : [],
           datasets: [
             {
               label: 'Male',
-              data: [],
+              data: chartData ? chartData.map(d => d.males) : [],
               backgroundColor: 'rgba(99, 102, 241, 0.8)',
               borderRadius: 4
             },
             {
               label: 'Female',
-              data: [],
+              data: chartData ? chartData.map(d => d.females) : [],
               backgroundColor: 'rgba(236, 72, 153, 0.8)',
               borderRadius: 4
             }
@@ -152,7 +172,7 @@
       genderChart.update();
     }
     
-    // Update hourly chart
+    // Update hourly/trend chart
     if (hourlyChart) {
       hourlyChart.data.labels = chartData.map(d => d.label);
       hourlyChart.data.datasets[0].data = chartData.map(d => d.males);
@@ -165,9 +185,21 @@
     timeRange = range;
     loadAnalyticsData();
   }
+
+  function applyCustomRange() {
+    if (startDate && endDate) {
+      timeRange = 'custom';
+      loadAnalyticsData();
+    }
+  }
   
   onMount(() => {
-    initCharts();
+    const today = new Date();
+    const lastWeek = new Date();
+    lastWeek.setDate(today.getDate() - 7);
+    endDate = today.toISOString().split('T')[0];
+    startDate = lastWeek.toISOString().split('T')[0];
+
     loadAnalyticsData();
   });
   
@@ -184,6 +216,7 @@
       <p class="subtitle">{$t('historicalData')}</p>
     </div>
     <div class="header-right">
+      <!-- Standard Ranges -->
       <div class="time-range-selector">
         <button 
           class:active={timeRange === 'minute'}
@@ -218,6 +251,23 @@
       </div>
     </div>
   </header>
+
+  <!-- Custom Date Picker Row -->
+  <div class="date-picker-row">
+    <div class="custom-inputs">
+      <span class="label">Custom:</span>
+      <input type="date" bind:value={startDate} class="date-input" />
+      <span class="separator">to</span>
+      <input type="date" bind:value={endDate} class="date-input" />
+      <button 
+        class="apply-btn" 
+        class:active={timeRange === 'custom'}
+        on:click={applyCustomRange}
+      >
+        Apply
+      </button>
+    </div>
+  </div>
   
   {#if loading}
     <div class="loading-state">
@@ -291,7 +341,7 @@
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
-    margin-bottom: 1.5rem;
+    margin-bottom: 1rem;
   }
   
   .header-left h1 {
@@ -336,6 +386,62 @@
     background: #6366f1;
     color: white;
   }
+
+  /* Date Picker Styles */
+  .date-picker-row {
+    background: rgba(30, 41, 59, 0.5);
+    padding: 0.75rem;
+    border-radius: 8px;
+    margin-bottom: 1.5rem;
+    border: 1px solid rgba(99, 102, 241, 0.1);
+    display: flex;
+    align-items: center;
+  }
+
+  .custom-inputs {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .label {
+    color: #8b949e;
+    font-size: 0.9rem;
+  }
+
+  .date-input {
+    background: #0d1117;
+    border: 1px solid #30363d;
+    color: #c9d1d9;
+    padding: 0.4rem 0.6rem;
+    border-radius: 6px;
+    font-family: inherit;
+    color-scheme: dark;
+  }
+
+  .date-input:focus {
+    border-color: #6366f1;
+    outline: none;
+  }
+
+  .apply-btn {
+    background: #6366f1;
+    color: white;
+    border: none;
+    padding: 0.4rem 1rem;
+    border-radius: 6px;
+    font-size: 0.9rem;
+    cursor: pointer;
+    transition: background 0.2s;
+  }
+
+  .apply-btn:hover {
+    background: #4f46e5;
+  }
+
+  .apply-btn.active {
+    background: #22c55e; /* Green to indicate custom is active */
+  }
   
   .loading-state {
     display: flex;
@@ -368,7 +474,7 @@
   
   .summary-cards {
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
     gap: 1rem;
   }
   
@@ -495,6 +601,15 @@
     
     .summary-cards {
       grid-template-columns: repeat(2, 1fr);
+    }
+    
+    .date-picker-row {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+    
+    .custom-inputs {
+      flex-wrap: wrap;
     }
   }
 </style>

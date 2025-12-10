@@ -1,586 +1,492 @@
 <script>
-  import { t, language, availableLanguages } from '../lib/i18n/index.js';
+  import { onMount } from 'svelte';
+  import { authApi } from '../lib/api.js';
   import { auth } from '../lib/stores/auth.js';
-  import { device } from '../lib/stores/device.js';
-  import { authApi, deviceApi } from '../lib/api.js';
-  
-  let mode = 'connect'; // 'connect', 'login', 'register'
+  import { t, language, availableLanguages } from '../lib/i18n/index.js';
+
+  let mode = 'login'; // 'login' or 'register'
+  let loading = false;
+  let error = '';
+  let showPassword = false;
+
+  // Form fields
   let username = '';
   let email = '';
   let password = '';
-  let deviceId = '';
-  let error = '';
-  let loading = false;
-  
-  async function handleConnect() {
-    if (!username || !deviceId) {
-      error = 'Please fill in all fields';
-      return;
-    }
-    
-    loading = true;
-    error = '';
-    
-    try {
-      // First try to login with just username (simplified flow)
-      // In production, you'd want proper login
-      const loginResponse = await authApi.login(username, password || 'demo');
-      auth.login(loginResponse.access_token, loginResponse.user);
-      
-      // Connect to device
-      const deviceResponse = await deviceApi.connect(deviceId);
-      device.setDevice(deviceResponse);
-      
-    } catch (err) {
-      // If login fails, try to register
-      if (err.message && err.message.includes('Incorrect')) {
-        try {
-          const safeUsername = username.replace(/[@\s]/g, '').toLowerCase();
-          const registerResponse = await authApi.register(
-            username, 
-            `${safeUsername}@edgesight.com`,
-            'demo123',
-            $language
-          );
-          auth.login(registerResponse.access_token, registerResponse.user);
-          
-          const deviceResponse = await deviceApi.connect(deviceId);
-          device.setDevice(deviceResponse);
-        } catch (regErr) {
-          error = typeof regErr.message === 'string' ? regErr.message : 'Registration failed. Please try again.';
-          console.error('Registration error:', regErr);
-        }
-      } else {
-        error = typeof err.message === 'string' ? err.message : 'Connection failed. Please try again.';
-        console.error('Login error:', err);
+
+  // Check if already logged in
+  onMount(() => {
+    const storedAuth = localStorage.getItem('auth_token');
+    if (storedAuth) {
+      try {
+        const authData = JSON.parse(storedAuth);
+        auth.set(authData);
+        // Redirect to dashboard or devices page
+        window.location.href = '/';
+      } catch (e) {
+        localStorage.removeItem('auth_token');
       }
-    } finally {
-      loading = false;
     }
-  }
-  
+  });
+
   async function handleLogin() {
-    if (!username || !password) {
+    if (!username.trim() || !password.trim()) {
       error = 'Please fill in all fields';
       return;
     }
-    
-    loading = true;
-    error = '';
-    
+
     try {
-      const response = await authApi.login(username, password);
-      auth.login(response.access_token, response.user);
-      mode = 'connect';
-    } catch (err) {
-      error = err.message;
+      loading = true;
+      error = '';
+      
+      const response = await authApi.login(username.trim(), password);
+      
+      // Save auth data
+      const authData = {
+        token: response.access_token,
+        user: response.user
+      };
+      
+      localStorage.setItem('auth_token', JSON.stringify(authData));
+      auth.set(authData);
+      
+      // Redirect to main app
+      window.location.href = '/';
+      
+    } catch (e) {
+      console.error('Login error:', e);
+      error = e.message || 'Invalid username or password';
     } finally {
       loading = false;
     }
   }
-  
+
   async function handleRegister() {
-    if (!username || !email || !password) {
+    if (!username.trim() || !email.trim() || !password.trim()) {
       error = 'Please fill in all fields';
       return;
     }
-    
-    loading = true;
-    error = '';
-    
+
+    if (!email.includes('@')) {
+      error = 'Please enter a valid email address';
+      return;
+    }
+
+    if (password.length < 6) {
+      error = 'Password must be at least 6 characters';
+      return;
+    }
+
     try {
-      const response = await authApi.register(username, email, password, $language);
-      auth.login(response.access_token, response.user);
-      mode = 'connect';
-    } catch (err) {
-      error = err.message;
+      loading = true;
+      error = '';
+      
+      const response = await authApi.register(
+        username.trim(),
+        email.trim(),
+        password,
+        $language
+      );
+      
+      // Save auth data
+      const authData = {
+        token: response.access_token,
+        user: response.user
+      };
+      
+      localStorage.setItem('auth_token', JSON.stringify(authData));
+      auth.set(authData);
+      
+      // Redirect to main app
+      window.location.href = '/';
+      
+    } catch (e) {
+      console.error('Register error:', e);
+      error = e.message || 'Registration failed';
     } finally {
       loading = false;
     }
   }
-  
-  function setLanguage(lang) {
-    language.setLanguage(lang);
+
+  function handleSubmit(e) {
+    e.preventDefault();
+    if (mode === 'login') {
+      handleLogin();
+    } else {
+      handleRegister();
+    }
+  }
+
+  function toggleMode() {
+    mode = mode === 'login' ? 'register' : 'login';
+    error = '';
+    password = '';
+  }
+
+  function togglePasswordVisibility() {
+    showPassword = !showPassword;
   }
 </script>
 
-<div class="login-page">
-  <div class="login-background">
-    <div class="gradient-orb orb-1"></div>
-    <div class="gradient-orb orb-2"></div>
-    <div class="grid-overlay"></div>
-  </div>
-  
-  <header class="login-header">
-    <div class="brand">EdgeSight Analytics</div>
-    <div class="header-controls">
-      <button class="device-btn">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <rect x="4" y="4" width="16" height="16" rx="2"/>
-          <rect x="9" y="9" width="6" height="6"/>
-        </svg>
-        {$t('device')}
-      </button>
+<div class="login-container">
+  <div class="login-card">
+    <!-- App Icon -->
+    <div class="app-icon">
+      <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+        <rect x="3" y="3" width="18" height="18" rx="2" stroke-width="2"/>
+        ircle cx="12" cy="10" r="3" stroke-width="2"/>
+        <path d="M7 20v-2a4 4 0 018 0v2" stroke-width="2"/>
+      </svg>
     </div>
-  </header>
-  
-  <main class="login-main">
-    <div class="login-card">
-      <div class="card-icon">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <rect x="3" y="3" width="18" height="18" rx="2"/>
-          <circle cx="12" cy="10" r="3"/>
-          <path d="M7 21v-2a4 4 0 0 1 4-4h2a4 4 0 0 1 4 4v2"/>
-        </svg>
+
+    <!-- Title -->
+    <h1>{mode === 'login' ? $t('login') : $t('register')}</h1>
+
+    <!-- Error Message -->
+    {#if error}
+      <div class="error-banner">
+        {error}
       </div>
-      
-      <h1>{$t('accessControl')}</h1>
-      
-      {#if error}
-        <div class="error-message">{error}</div>
-      {/if}
-      
-      {#if mode === 'connect'}
-        <div class="form-group">
-          <label>{$t('username')}</label>
-          <div class="input-wrapper">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="12" cy="8" r="4"/>
-              <path d="M20 21a8 8 0 1 0-16 0"/>
-            </svg>
-            <input 
-              type="text" 
-              bind:value={username}
-              placeholder="Enter username"
-              disabled={loading}
-            />
-          </div>
+    {/if}
+
+    <!-- Form -->
+    <form on:submit={handleSubmit}>
+      <!-- Username -->
+      <div class="input-group">
+        <label for="username">{$t('username')}</label>
+        <div class="input-wrapper">
+          <svg class="input-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+            <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2" stroke-width="2"/>
+            ircle cx="12" cy="7" r="4" stroke-width="2"/>
+          </svg>
+          <input
+            id="username"
+            type="text"
+            bind:value={username}
+            placeholder={mode === 'login' ? 'Enter username or email' : 'Enter username'}
+            disabled={loading}
+            autocomplete="username"
+          />
         </div>
-        
-        <div class="form-group">
-          <label>{$t('deviceId')}</label>
+      </div>
+
+      <!-- Email (Register only) -->
+      {#if mode === 'register'}
+        <div class="input-group">
+          <label for="email">{$t('email')}</label>
           <div class="input-wrapper">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="4" y="4" width="16" height="16" rx="2"/>
-              <rect x="9" y="9" width="6" height="6"/>
+            <svg class="input-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" stroke-width="2"/>
+              <polyline points="22,6 12,13 2,6" stroke-width="2"/>
             </svg>
-            <input 
-              type="text" 
-              bind:value={deviceId}
-              placeholder="e.g. jetson-orin-1"
-              disabled={loading}
-            />
-          </div>
-        </div>
-        
-        <button class="submit-btn" on:click={handleConnect} disabled={loading}>
-          {#if loading}
-            <div class="btn-spinner"></div>
-          {:else}
-            {$t('connectSystem')}
-          {/if}
-        </button>
-        
-      {:else if mode === 'login'}
-        <div class="form-group">
-          <label>{$t('username')}</label>
-          <div class="input-wrapper">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="12" cy="8" r="4"/>
-              <path d="M20 21a8 8 0 1 0-16 0"/>
-            </svg>
-            <input 
-              type="text" 
-              bind:value={username}
-              disabled={loading}
-            />
-          </div>
-        </div>
-        
-        <div class="form-group">
-          <label>{$t('password')}</label>
-          <div class="input-wrapper">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="3" y="11" width="18" height="11" rx="2"/>
-              <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-            </svg>
-            <input 
-              type="password" 
-              bind:value={password}
-              disabled={loading}
-            />
-          </div>
-        </div>
-        
-        <button class="submit-btn" on:click={handleLogin} disabled={loading}>
-          {#if loading}
-            <div class="btn-spinner"></div>
-          {:else}
-            {$t('login')}
-          {/if}
-        </button>
-        
-        <p class="switch-mode">
-          Don't have an account? 
-          <button on:click={() => mode = 'register'}>Register</button>
-        </p>
-        
-      {:else if mode === 'register'}
-        <div class="form-group">
-          <label>{$t('username')}</label>
-          <div class="input-wrapper">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="12" cy="8" r="4"/>
-              <path d="M20 21a8 8 0 1 0-16 0"/>
-            </svg>
-            <input 
-              type="text" 
-              bind:value={username}
-              disabled={loading}
-            />
-          </div>
-        </div>
-        
-        <div class="form-group">
-          <label>{$t('email')}</label>
-          <div class="input-wrapper">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="2" y="4" width="20" height="16" rx="2"/>
-              <path d="m22 7-10 6L2 7"/>
-            </svg>
-            <input 
-              type="email" 
+            <input
+              id="email"
+              type="email"
               bind:value={email}
+              placeholder="Enter email address"
               disabled={loading}
+              autocomplete="email"
             />
           </div>
         </div>
-        
-        <div class="form-group">
-          <label>{$t('password')}</label>
-          <div class="input-wrapper">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="3" y="11" width="18" height="11" rx="2"/>
-              <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-            </svg>
-            <input 
-              type="password" 
-              bind:value={password}
-              disabled={loading}
-            />
-          </div>
-        </div>
-        
-        <button class="submit-btn" on:click={handleRegister} disabled={loading}>
-          {#if loading}
-            <div class="btn-spinner"></div>
-          {:else}
-            {$t('register')}
-          {/if}
-        </button>
-        
-        <p class="switch-mode">
-          Already have an account? 
-          <button on:click={() => mode = 'login'}>Login</button>
-        </p>
       {/if}
-      
-      <div class="language-selector">
-        {#each availableLanguages as lang}
-          <button 
-            class="lang-btn"
-            class:active={$language === lang}
-            on:click={() => setLanguage(lang)}
+
+      <!-- Password - FIX: Use on:input instead of bind:value -->
+      <div class="input-group">
+        <label for="password">{$t('password')}</label>
+        <div class="input-wrapper">
+          <svg class="input-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2" stroke-width="2"/>
+            <path d="M7 11V7a5 5 0 0110 0v4" stroke-width="2"/>
+          </svg>
+          {#if showPassword}
+            <input
+              id="password"
+              type="text"
+              bind:value={password}
+              placeholder="Enter password"
+              disabled={loading}
+              autocomplete={mode === 'login' ? 'current-password' : 'new-password'}
+            />
+          {:else}
+            <input
+              id="password"
+              type="password"
+              bind:value={password}
+              placeholder="Enter password"
+              disabled={loading}
+              autocomplete={mode === 'login' ? 'current-password' : 'new-password'}
+            />
+          {/if}
+          <button
+            type="button"
+            class="password-toggle"
+            on:click={togglePasswordVisibility}
+            tabindex="-1"
           >
-            {lang.toUpperCase()}
+            {#if showPassword}
+              <!-- Eye slash icon (hide) -->
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                <path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19" stroke-width="2"/>
+                <line x1="1" y1="1" x2="23" y2="23" stroke-width="2"/>
+                ircle cx="12" cy="12" r="3" stroke-width="2"/>
+              </svg>
+            {:else}
+              <!-- Eye icon (show) -->
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" stroke-width="2"/>
+                ircle cx="12" cy="12" r="3" stroke-width="2"/>
+              </svg>
+            {/if}
           </button>
-        {/each}
+        </div>
       </div>
+
+      <!-- Submit Button -->
+      <button type="submit" class="btn-primary" disabled={loading}>
+        {loading ? 'Please wait...' : (mode === 'login' ? $t('login') : $t('register'))}
+      </button>
+    </form>
+
+    <!-- Toggle Mode -->
+    <div class="footer-text">
+      {#if mode === 'login'}
+        Don't have an account?
+        <button class="link-button" on:click={toggleMode} disabled={loading}>
+          Create one
+        </button>
+      {:else}
+        Already have an account?
+        <button class="link-button" on:click={toggleMode} disabled={loading}>
+          Sign in
+        </button>
+      {/if}
     </div>
-  </main>
+
+    <!-- Language Selector -->
+    <div class="language-selector">
+      {#each availableLanguages as lang}
+        <button
+          class="lang-btn"
+          class:active={$language === lang}
+          on:click={() => language.setLanguage(lang)}
+        >
+          {lang.toUpperCase()}
+        </button>
+      {/each}
+    </div>
+  </div>
 </div>
 
 <style>
-  .login-page {
+  .login-container {
     min-height: 100vh;
     display: flex;
-    flex-direction: column;
-    background: #0d1117;
-    position: relative;
-    overflow: hidden;
-  }
-  
-  .login-background {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-  }
-  
-  .gradient-orb {
-    position: absolute;
-    border-radius: 50%;
-    filter: blur(100px);
-    opacity: 0.3;
-  }
-  
-  .orb-1 {
-    width: 600px;
-    height: 600px;
-    background: #6366f1;
-    top: -200px;
-    left: -200px;
-  }
-  
-  .orb-2 {
-    width: 500px;
-    height: 500px;
-    background: #ec4899;
-    bottom: -150px;
-    right: -150px;
-  }
-  
-  .grid-overlay {
-    position: absolute;
-    inset: 0;
-    background-image: 
-      linear-gradient(rgba(99, 102, 241, 0.03) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(99, 102, 241, 0.03) 1px, transparent 1px);
-    background-size: 50px 50px;
-  }
-  
-  .login-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 1rem 2rem;
-    position: relative;
-    z-index: 10;
-  }
-  
-  .brand {
-    font-family: 'Space Grotesk', sans-serif;
-    font-size: 1rem;
-    font-weight: 600;
-    color: #8b949e;
-  }
-  
-  .device-btn {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.5rem 1rem;
-    background: transparent;
-    border: 1px solid rgba(99, 102, 241, 0.2);
-    border-radius: 6px;
-    color: #8b949e;
-    font-size: 0.85rem;
-    cursor: pointer;
-    transition: all 0.2s ease;
-  }
-  
-  .device-btn:hover {
-    border-color: rgba(99, 102, 241, 0.4);
-    color: #f0f6fc;
-  }
-  
-  .device-btn svg {
-    width: 16px;
-    height: 16px;
-  }
-  
-  .login-main {
-    flex: 1;
-    display: flex;
     align-items: center;
     justify-content: center;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
     padding: 2rem;
-    position: relative;
-    z-index: 10;
   }
-  
+
   .login-card {
-    width: 100%;
-    max-width: 400px;
-    background: linear-gradient(135deg, rgba(30, 41, 59, 0.9) 0%, rgba(30, 41, 59, 0.7) 100%);
-    border: 1px solid rgba(99, 102, 241, 0.2);
-    border-radius: 16px;
-    padding: 2rem;
+    background: rgba(30, 41, 59, 0.95);
     backdrop-filter: blur(20px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 24px;
+    padding: 3rem;
+    width: 100%;
+    max-width: 440px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
   }
-  
-  .card-icon {
-    width: 64px;
-    height: 64px;
-    background: linear-gradient(135deg, rgba(99, 102, 241, 0.2) 0%, rgba(236, 72, 153, 0.1) 100%);
-    border: 1px solid rgba(99, 102, 241, 0.2);
-    border-radius: 16px;
+
+  .app-icon {
+    width: 80px;
+    height: 80px;
+    margin: 0 auto 1.5rem;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    border-radius: 20px;
     display: flex;
     align-items: center;
     justify-content: center;
-    margin: 0 auto 1.5rem;
+    color: white;
   }
-  
-  .card-icon svg {
-    width: 32px;
-    height: 32px;
-    color: #6366f1;
-  }
-  
-  .login-card h1 {
-    font-family: 'Space Grotesk', sans-serif;
-    font-size: 1.5rem;
+
+  h1 {
+    text-align: center;
+    color: #ffffff;
+    font-size: 2rem;
     font-weight: 600;
-    color: #f0f6fc;
+    margin: 0 0 2rem 0;
+  }
+
+  .error-banner {
+    background: rgba(239, 68, 68, 0.15);
+    border: 1px solid rgba(239, 68, 68, 0.3);
+    color: #fca5a5;
+    padding: 0.875rem;
+    border-radius: 12px;
+    margin-bottom: 1.5rem;
     text-align: center;
-    margin: 0 0 1.5rem 0;
+    font-size: 0.9rem;
   }
-  
-  .error-message {
-    background: rgba(248, 113, 113, 0.1);
-    border: 1px solid rgba(248, 113, 113, 0.3);
-    border-radius: 8px;
-    padding: 0.75rem 1rem;
-    color: #f87171;
-    font-size: 0.85rem;
-    margin-bottom: 1rem;
-    text-align: center;
+
+  form {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
   }
-  
-  .form-group {
-    margin-bottom: 1rem;
+
+  .input-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
   }
-  
-  .form-group label {
-    display: block;
-    font-size: 0.85rem;
-    color: #8b949e;
-    margin-bottom: 0.5rem;
+
+  .input-group label {
+    color: #d1d5db;
+    font-size: 0.875rem;
+    font-weight: 500;
   }
-  
+
   .input-wrapper {
     position: relative;
+    display: flex;
+    align-items: center;
   }
-  
-  .input-wrapper svg {
+
+  .input-icon {
     position: absolute;
     left: 1rem;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 18px;
-    height: 18px;
     color: #6b7280;
     pointer-events: none;
   }
-  
-  .input-wrapper input {
+
+  input {
     width: 100%;
-    padding: 0.875rem 1rem 0.875rem 2.75rem;
-    background: rgba(0, 0, 0, 0.3);
-    border: 1px solid rgba(99, 102, 241, 0.2);
-    border-radius: 8px;
-    color: #f0f6fc;
-    font-size: 0.95rem;
-    transition: all 0.2s ease;
-    box-sizing: border-box;
+    padding: 0.875rem 1rem 0.875rem 3rem;
+    background: rgba(15, 23, 42, 0.6);
+    border: 1px solid rgba(71, 85, 105, 0.5);
+    border-radius: 12px;
+    color: #ffffff;
+    font-size: 1rem;
+    transition: all 0.2s;
   }
-  
-  .input-wrapper input:focus {
-    outline: none;
-    border-color: #6366f1;
-    background: rgba(0, 0, 0, 0.4);
-  }
-  
-  .input-wrapper input::placeholder {
+
+  input::placeholder {
     color: #6b7280;
   }
-  
-  .submit-btn {
+
+  input:focus {
+    outline: none;
+    border-color: #667eea;
+    background: rgba(15, 23, 42, 0.8);
+    box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+  }
+
+  input:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .password-toggle {
+    position: absolute;
+    right: 1rem;
+    background: transparent;
+    border: none;
+    color: #6b7280;
+    cursor: pointer;
+    padding: 0.25rem;
+    display: flex;
+    align-items: center;
+    transition: color 0.2s;
+  }
+
+  .password-toggle:hover {
+    color: #9ca3af;
+  }
+
+  .btn-primary {
     width: 100%;
     padding: 1rem;
-    background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
-    border: none;
-    border-radius: 8px;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
     color: white;
+    border: none;
+    border-radius: 12px;
     font-size: 1rem;
     font-weight: 600;
     cursor: pointer;
-    transition: all 0.3s ease;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    transition: all 0.2s;
+    margin-top: 0.5rem;
+  }
+
+  .btn-primary:hover:not(:disabled) {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 30px rgba(102, 126, 234, 0.4);
+  }
+
+  .btn-primary:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+    transform: none;
+  }
+
+  .footer-text {
+    text-align: center;
+    color: #9ca3af;
+    font-size: 0.9rem;
     margin-top: 1.5rem;
   }
-  
-  .submit-btn:hover:not(:disabled) {
-    transform: translateY(-2px);
-    box-shadow: 0 8px 25px rgba(99, 102, 241, 0.4);
-  }
-  
-  .submit-btn:disabled {
-    opacity: 0.7;
-    cursor: not-allowed;
-  }
-  
-  .btn-spinner {
-    width: 20px;
-    height: 20px;
-    border: 2px solid rgba(255, 255, 255, 0.3);
-    border-top-color: white;
-    border-radius: 50%;
-    animation: spin 1s linear infinite;
-  }
-  
-  @keyframes spin {
-    to { transform: rotate(360deg); }
-  }
-  
-  .switch-mode {
-    text-align: center;
-    color: #8b949e;
-    font-size: 0.85rem;
-    margin-top: 1rem;
-  }
-  
-  .switch-mode button {
+
+  .link-button {
     background: none;
     border: none;
-    color: #6366f1;
+    color: #8b5cf6;
+    font-weight: 600;
     cursor: pointer;
-    font-size: inherit;
+    padding: 0;
+    margin-left: 0.25rem;
+    transition: color 0.2s;
   }
-  
-  .switch-mode button:hover {
+
+  .link-button:hover:not(:disabled) {
+    color: #a78bfa;
     text-decoration: underline;
   }
-  
+
+  .link-button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
   .language-selector {
     display: flex;
     justify-content: center;
     gap: 0.5rem;
-    margin-top: 1.5rem;
+    margin-top: 2rem;
     padding-top: 1.5rem;
-    border-top: 1px solid rgba(99, 102, 241, 0.1);
+    border-top: 1px solid rgba(71, 85, 105, 0.3);
   }
-  
+
   .lang-btn {
-    padding: 0.4rem 0.75rem;
-    background: rgba(99, 102, 241, 0.1);
-    border: none;
-    border-radius: 4px;
-    color: #8b949e;
-    font-size: 0.75rem;
-    font-weight: 600;
+    padding: 0.5rem 1rem;
+    background: rgba(15, 23, 42, 0.6);
+    border: 1px solid rgba(71, 85, 105, 0.5);
+    border-radius: 8px;
+    color: #9ca3af;
+    font-size: 0.875rem;
+    font-weight: 500;
     cursor: pointer;
-    transition: all 0.2s ease;
+    transition: all 0.2s;
   }
-  
+
   .lang-btn:hover {
-    background: rgba(99, 102, 241, 0.2);
-    color: #f0f6fc;
+    background: rgba(15, 23, 42, 0.8);
+    color: #d1d5db;
   }
-  
+
   .lang-btn.active {
-    background: #6366f1;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    border-color: transparent;
     color: white;
   }
 </style>

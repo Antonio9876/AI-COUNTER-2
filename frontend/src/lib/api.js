@@ -1,26 +1,32 @@
 import { get } from 'svelte/store';
 import { auth } from './stores/auth.js';
 
+// CHANGED: We now look for the environment variable first
+const BASE_URL = import.meta.env.VITE_API_URL || ''; 
+const API_BASE = `${BASE_URL}/api`;
+
+// Helper function to make authenticated requests
+async function fetchApi(endpoint, options = {}) {
+// ... rest of the file stays exactly the same ...
 const API_BASE = '/api';
 
 // Helper function to make authenticated requests
 async function fetchApi(endpoint, options = {}) {
   const authState = get(auth);
-  
   const headers = {
     'Content-Type': 'application/json',
     ...options.headers
   };
-  
+
   if (authState.token) {
     headers['Authorization'] = `Bearer ${authState.token}`;
   }
-  
+
   const response = await fetch(`${API_BASE}${endpoint}`, {
     ...options,
     headers
   });
-  
+
   if (!response.ok) {
     let errorMessage = `HTTP ${response.status}`;
     try {
@@ -29,7 +35,6 @@ async function fetchApi(endpoint, options = {}) {
         if (typeof errorData.detail === 'string') {
           errorMessage = errorData.detail;
         } else if (Array.isArray(errorData.detail)) {
-          // Validation errors from Pydantic
           errorMessage = errorData.detail.map(e => e.msg || e.message || JSON.stringify(e)).join(', ');
         } else {
           errorMessage = JSON.stringify(errorData.detail);
@@ -40,13 +45,13 @@ async function fetchApi(endpoint, options = {}) {
     }
     throw new Error(errorMessage);
   }
-  
+
   return response.json();
 }
 
 // Auth API
 export const authApi = {
-  login: (username, password) => 
+  login: (username, password) =>
     fetchApi('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ username, password })
@@ -74,15 +79,23 @@ export const deviceApi = {
   
   list: () => fetchApi('/devices'),
   
-  get: (device_id) => fetchApi(`/devices/${device_id}`)
+  get: async (device_id) => {
+    const devices = await fetchApi('/devices');
+    return devices.find(d => d.device_id === device_id) || null;
+  }
 };
 
 // Statistics API
 export const statsApi = {
   current: (device_id) => fetchApi(`/statistics/${device_id}/current`),
   
-  chart: (device_id, time_range = 'minute') =>
-    fetchApi(`/statistics/${device_id}/chart?time_range=${time_range}`)
+  chart: (device_id, time_range = 'minute', start = null, end = null) => {
+    let url = `/statistics/${device_id}/chart?time_range=${time_range}`;
+    if (start && end) {
+      url += `&start=${start}&end=${end}`;
+    }
+    return fetchApi(url);
+  }
 };
 
 // Events API
